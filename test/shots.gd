@@ -9,7 +9,7 @@ func _ready() -> void:
 	add_child(m)
 	await wait(0.6)
 	await snap("menu")
-	m.new_game()
+	m.new_game(7)
 	m.opts.touch = false
 	await wait(0.5)
 	await snap("start")

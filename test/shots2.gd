@@ -6,7 +6,7 @@ func _ready() -> void:
 	add_child(m)
 	await wait(0.6)
 	await snap("menu")
-	m.new_game()
+	m.new_game(7)
 	m.opts.touch = false
 	m.hud.story[1] = 0.0
 	G.player.hp = 1e5

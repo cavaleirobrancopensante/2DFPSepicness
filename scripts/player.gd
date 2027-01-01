@@ -302,7 +302,7 @@ func _process(dt: float) -> void:
 	lamp.visible = holding() == "torch"
 	if lamp.visible: lamp.light_energy = 4.0 + sin(Time.get_ticks_msec() * 0.013) * 0.25
 	# hunger and thirst
-	var slow: float = 1.0 - 0.12 * skills.wind
+	var slow: float = (1.0 - 0.12 * skills.wind) * G.main.rule("hunger")
 	food = maxf(0.0, food - dt * 0.105 * slow)
 	water = maxf(0.0, water - dt * 0.14 * slow)
 	hungry_tick += dt
@@ -437,11 +437,11 @@ func _blow(w: Dictionary) -> void:
 		var v := near - from
 		if v.length() - f.r < w.reach and dir.dot(v.normalized()) > (0.5 if w.has("arc") else 0.72): list.append([v.length() - f.r, f])
 	list.sort_custom(func(a, b): return a[0] < b[0])
-	for e in list.slice(0, 4 if w.has("arc") else 1):
+	for e in list.slice(0, 3 if w.has("arc") else 1):
 		var f: Foe = e[1]
 		f.hurt(w.dmg * blade * (1.35 if lunge > 0.0 else 1.0), from, self)
 		if f.dead:       # blood for blood
-			hp = minf(max_hp(), hp + (18.0 if f.d.has("heavy") else 7.0))
+			hp = minf(max_hp(), hp + (16.0 if f.d.has("heavy") else 5.0))
 		any = true
 	if any:
 		Sfx.ui("melee", -2.0, 0.1)
@@ -561,7 +561,8 @@ func cry() -> void:
 
 
 func hurt(d: float, from: Vector3, _by: Node = null, inside := false) -> void:
-	if dead or G.main.won_shown: return
+	if dead: return
+	if not inside: d *= G.main.rule("harm")
 	if not inside and armour > 0.0:
 		var k := minf(armour, d * 0.5)
 		armour -= k

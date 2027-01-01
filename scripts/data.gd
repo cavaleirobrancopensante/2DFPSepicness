@@ -46,10 +46,10 @@ const EAT := {
 const WEAPONS := {
 	"hatchet": {"kind": "melee", "dmg": 30.0, "rate": 0.42, "reach": 2.7, "tree": 34.0, "rock": 8.0},
 	"pickaxe": {"kind": "melee", "dmg": 26.0, "rate": 0.48, "reach": 2.7, "tree": 10.0, "rock": 36.0},
-	"sabre": {"kind": "melee", "dmg": 58.0, "rate": 0.36, "reach": 3.1, "tree": 6.0, "rock": 4.0, "lunge": 9.0, "arc": true},
+	"sabre": {"kind": "melee", "dmg": 48.0, "rate": 0.36, "reach": 3.1, "tree": 6.0, "rock": 4.0, "lunge": 9.0, "arc": true},
 	"musket": {"kind": "gun", "dmg": 150.0, "rate": 0.35, "spread": 0.004, "mag": 1, "reload": 1.35, "ammo": "packet", "pellets": 1, "pierce": 3, "kick": 0.05},
 	"blunder": {"kind": "gun", "dmg": 19.0, "rate": 0.4, "spread": 0.085, "mag": 1, "reload": 1.15, "ammo": "lead", "pellets": 11, "pierce": 1, "kick": 0.085, "range": 32.0},
-	"repeater": {"kind": "gun", "dmg": 34.0, "rate": 0.105, "spread": 0.018, "mag": 30, "reload": 1.5, "ammo": "bolts", "pellets": 1, "pierce": 1, "kick": 0.016, "burst": 1.5, "auto": true},
+	"repeater": {"kind": "gun", "dmg": 23.0, "rate": 0.105, "spread": 0.018, "mag": 30, "reload": 1.5, "ammo": "bolts", "pellets": 1, "pierce": 1, "kick": 0.016, "burst": 1.5, "auto": true},
 	"keg": {"kind": "throw", "dmg": 190.0, "rate": 0.7, "burst": 5.5},
 	"torch": {"kind": "melee", "dmg": 16.0, "rate": 0.5, "reach": 2.4, "tree": 2.0, "rock": 2.0},
 }

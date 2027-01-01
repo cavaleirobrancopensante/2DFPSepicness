@@ -51,6 +51,13 @@ jobs:
           timeout 900 ~/godot/godot --headless --fixed-fps 60 --path . res://test/check.tscn 2>&1 | tee check.log
           grep -q "^PASSED" check.log && ! grep -q "SCRIPT ERROR" import.log check.log
 
+      - name: Walk many islands, and storm a few walls
+        run: |
+          for t in islands siege; do
+            timeout 600 ~/godot/godot --headless --fixed-fps 60 --path . res://test/$t.tscn 2>&1 | tee $t.log
+            grep -q "^PASSED" $t.log && ! grep -q "SCRIPT ERROR" $t.log
+          done
+
       - name: Build
         run: |
           mkdir -p build/web build/windows

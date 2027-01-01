@@ -182,6 +182,7 @@ func _draw() -> void:
 	if G.main.playing and screen not in ["win"]: _play()
 	match screen:
 		"menu": _menu()
+		"new": _new()
 		"options": _options()
 		"help": _help()
 		"pause": _pause()
@@ -238,13 +239,13 @@ func _play() -> void:
 		for k in G.main.DEEDS:
 			var done: bool = G.main.deeds.has(k)
 			if done and G.main.clock - float(G.main.deeds[k]) > 0.03: continue
-			say(("✓ " if done else "• ") + G.main.DEEDS[k], Vector2(18, y), 17, Color(0.6, 0.85, 0.5) if done else Color(PALE, 0.85))
+			say(("✓ " if done else "• ") + G.main.deed_text(k), Vector2(18, y), 17, Color(0.6, 0.85, 0.5) if done else Color(PALE, 0.85))
 			y += 23
 	if is_instance_valid(G.main.boss) and not G.main.boss.dead:
 		var r := Rect2(W * 0.5 - 260, 78, 520, 20)
 		say("THE TYRANT", Vector2(0, 72), 22, GOLD, HORIZONTAL_ALIGNMENT_CENTER, W, title)
 		draw_rect(r, Color(0.05, 0.02, 0.02, 0.9))
-		draw_rect(Rect2(r.position + Vector2(3, 3), Vector2((r.size.x - 6) * clampf(G.main.boss.hp / (G.main.boss.d.hp * 1.1), 0, 1), 14)), RED)
+		draw_rect(Rect2(r.position + Vector2(3, 3), Vector2((r.size.x - 6) * clampf(G.main.boss.hp / G.main.boss.full, 0, 1), 14)), RED)
 		draw_rect(r, GOLD, false, 2.0)
 	if head[2] > 0.0:
 		var a := minf(1.0, head[2])
@@ -451,7 +452,7 @@ func _menu() -> void:
 	if G.main.has_save():
 		button(Rect2(x, y, 320, 52), "Continue", func(): if not G.main.resume(): toast("That save cannot be read"), true, true, 26)
 		y += 64
-	button(Rect2(x, y, 320, 52), "New Game", G.main.new_game, true, false, 26)
+	button(Rect2(x, y, 320, 52), "New Game", func(): open("new"), true, false, 26)
 	y += 64
 	button(Rect2(x, y, 320, 44), "How to Play", func(): back_to = "menu"; open("help"))
 	y += 54
@@ -461,7 +462,19 @@ func _menu() -> void:
 	draw_texture_rect(pic("hud/logo_salgarellius"), Rect2(20, H - 112, 92, 92), false)
 	say("Made by Salgarellius Catholic Games with the help of AI", Vector2(124, H - 28), 17, PALE)
 	say("v" + str(ProjectSettings.get_setting("application/config/version")), Vector2(0, H - 28), 17, DIM, HORIZONTAL_ALIGNMENT_RIGHT, W - 20)
-	if G.main.has_save(): say("A new game replaces the old one when it first saves.", Vector2(0, H - 56), 16, DIM, HORIZONTAL_ALIGNMENT_CENTER, W)
+
+
+func _new() -> void:
+	_backdrop()
+	var r := _frame(640, 470, "A New Island")
+	say("No two islands are alike. How hard shall it be?", Vector2(r.position.x, r.position.y + 96), 21, PALE, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	var y := r.position.y + 122
+	for e in [["Easy", "Weaker enemies, smaller attacks, more powder"], ["Normal", "As it was meant to be"], ["Hard", "Crueller in every way, and powder is scarce"]]:
+		button(Rect2(r.position.x + 60, y, 150, 56), e[0], func(): G.main.new_game(0, e[0]), true, e[0] == "Normal", 25)
+		say(e[1], Vector2(r.position.x + 228, y + 36), 20, PALE)
+		y += 70
+	if G.main.has_save(): say("This replaces the game you saved.", Vector2(r.position.x, y + 20), 18, RED, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	button(Rect2(r.get_center().x - 110, r.end.y - 78, 220, 46), "Back", func(): open("menu"))
 
 
 func _frame(w: float, h: float, s: String) -> Rect2:
@@ -521,6 +534,7 @@ func _pause() -> void:
 	button(Rect2(x, y + 176, 300, 44), "Save and leave", G.main.to_menu)
 	var p := G.player
 	say("%d enemies slain,  %d nights" % [p.kills, G.main.nights], Vector2(r.position.x, y + 262), 20, DIM, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	say("Island %d,  %s" % [G.world.seed_no, G.main.level], Vector2(r.position.x, y + 316), 17, DIM, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	say("The game saves itself every half minute.", Vector2(r.position.x, y + 290), 17, DIM, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 
 
