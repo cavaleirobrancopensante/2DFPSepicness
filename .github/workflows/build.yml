@@ -1,0 +1,72 @@
+# Checks the game, builds it for the browser and for Windows, and publishes both on GitHub Pages (the gh-pages branch).
+#   https://cavaleirobrancopensante.github.io/2DFPSepicness/
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT: "4.7.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot and its templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT }}-web-windows
+
+      - name: Download Godot and its templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/${GODOT}-stable
+          dest=~/.local/share/godot/export_templates/${GODOT}.stable
+          mkdir -p ~/godot $dest && cd ~/godot
+          curl -sSfL -o g.zip $base/Godot_v${GODOT}-stable_linux.x86_64.zip
+          unzip -q g.zip && mv Godot_v${GODOT}-stable_linux.x86_64 godot && rm g.zip
+          curl -sSfL -o t.tpz $base/Godot_v${GODOT}-stable_export_templates.tpz
+          unzip -q -j t.tpz templates/web_nothreads_release.zip templates/windows_release_x86_64.exe templates/version.txt -d $dest
+          rm t.tpz
+
+      - name: Play through every system once
+        run: |
+          ~/godot/godot --headless --path . --import > import.log 2>&1 || true
+          timeout 900 ~/godot/godot --headless --fixed-fps 60 --path . res://test/check.tscn 2>&1 | tee check.log
+          grep -q "^PASSED" check.log && ! grep -q "SCRIPT ERROR" import.log check.log
+
+      - name: Build
+        run: |
+          mkdir -p build/web build/windows
+          ~/godot/godot --headless --path . --export-release Web build/web/index.html
+          ~/godot/godot --headless --path . --export-release Windows build/windows/2DFPSEpicness.exe
+          test -s build/web/index.pck
+          cd build/windows && zip -q -9 ../web/2DFPSEpicness_windows.zip 2DFPSEpicness.exe
+
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          cd build/web
+          touch .nojekyll
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Build of ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
