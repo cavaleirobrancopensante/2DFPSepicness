@@ -6,7 +6,7 @@ const SIZE := 340.0
 const STEP := 2.0
 const N := 171
 
-const PLACES := {
+const PLAN := {
 	"landing": {"name": "The Wreck", "at": Vector2(6, 128), "r": 12.0, "h": 2.2},
 	"village": {"name": "Saint Brendan", "at": Vector2(0, 62), "r": 30.0, "h": 5.0},
 	"farm": {"name": "Widow's Farm", "at": Vector2(-78, 74), "r": 20.0, "h": 5.5},
@@ -16,7 +16,12 @@ const PLACES := {
 	"foundry": {"name": "The Foundry", "at": Vector2(96, -62), "r": 27.0, "h": 7.0},
 	"nest": {"name": "The Brood Nest", "at": Vector2(-34, -108), "r": 27.0, "h": 6.0},
 }
-const ROADS := [["landing", "village"], ["village", "farm"], ["village", "rebels"], ["village", "tower"], ["tower", "foundry"], ["farm", "quarry"], ["tower", "nest"]]
+const TRACKS := [["landing", "village"], ["village", "farm"], ["village", "rebels"], ["village", "tower"], ["tower", "foundry"], ["farm", "quarry"], ["tower", "nest"]]
+
+## The first islands were all alike (way 1).  Now each is turned, mirrored and shuffled from the plan (way 2).
+static var PLACES := PLAN.duplicate(true)
+static var ROADS := TRACKS.duplicate(true)
+static var north := Vector2(0, -1)      # from the village to the nest: the land grows wilder that way
 
 ## height in metres, strength, kind of stuff, trunk radius
 const GROWTH := {
@@ -25,6 +30,8 @@ const GROWTH := {
 }
 
 var seed_no := 7
+var way := 2
+var nav: Nav
 var heights := PackedFloat32Array()
 var growth: Array[Dictionary] = []
 var crowds := {}             # kind -> MultiMesh
@@ -38,10 +45,13 @@ var lairs: Array[Dictionary] = []     # where creatures live: kind, at, place
 var chart: ImageTexture
 
 
-func build(s: int) -> void:
+func build(s: int, w := 2) -> void:
 	seed_no = s
+	way = w
+	_draw_plan()
 	seed(s)
 	_raise_ground()
+	nav = Nav.new(self)
 	_lay_ground()
 	_sea_and_sky()
 	_plant()
@@ -55,6 +65,46 @@ func build(s: int) -> void:
 	_nest()
 	_landing()
 	randomize()
+
+
+func _draw_plan() -> void:
+	PLACES = PLAN.duplicate(true)
+	ROADS = TRACKS.duplicate(true)
+	north = Vector2(0, -1)
+	if way < 2: return
+	var dice := RandomNumberGenerator.new()
+	dice.seed = seed_no * 7919 + 13
+	# who lives where: the farm and the fort may change places, and so may the quarry and the foundry
+	for pair in [["farm", "rebels"], ["quarry", "foundry"]]:
+		if dice.randf() < 0.5:
+			var a: Vector2 = PLACES[pair[0]].at
+			PLACES[pair[0]].at = PLACES[pair[1]].at
+			PLACES[pair[1]].at = a
+			for r in ROADS:
+				for i in 2:
+					if r[i] == pair[0]: r[i] = pair[1]
+					elif r[i] == pair[1]: r[i] = pair[0]
+	var turn := dice.randf() * TAU
+	var flip := -1.0 if dice.randf() < 0.5 else 1.0
+	for k in PLACES:
+		var p: Vector2 = PLACES[k].at
+		if k != "landing": p += Vector2(dice.randf_range(-7, 7), dice.randf_range(-7, 7))
+		PLACES[k].at = (Vector2(p.x * flip, p.y).rotated(turn)).round()
+	north = (PLACES.nest.at - PLACES.village.at).normalized()
+
+
+## The compass word for a place, as seen from the village.
+static func bearing(k: String) -> String:
+	var v: Vector2 = PLACES[k].at - PLACES.village.at
+	return ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"][posmod(roundi(v.angle() / (PI / 4.0)), 8)]
+
+
+## The neighbour a road leads to.
+func _neighbour(k: String) -> Vector2:
+	for r in ROADS:
+		if r[0] == k: return PLACES[r[1]].at
+		if r[1] == k: return PLACES[r[0]].at
+	return PLACES.village.at
 
 
 # --- ground ---------------------------------------------------------------------------------------------------------
@@ -73,7 +123,7 @@ func _raise_ground() -> void:
 			var p := Vector2(i * STEP - SIZE * 0.5, j * STEP - SIZE * 0.5)
 			var edge := p.length() / (SIZE * 0.5) + coast.get_noise_2dv(p) * 0.16
 			var land := 1.0 - smoothstep(0.74, 0.97, edge)
-			var hill := 5.5 + a.get_noise_2dv(p) * 13.0 + maxf(0.0, -p.y) * 0.03
+			var hill := 5.5 + a.get_noise_2dv(p) * 13.0 + maxf(0.0, p.dot(north)) * 0.03
 			var h := lerpf(-5.0, maxf(hill, 1.6), land)
 			for k in PLACES:
 				var q: Dictionary = PLACES[k]
@@ -82,11 +132,28 @@ func _raise_ground() -> void:
 				h = lerpf(h, q.h, f)
 				# the nest and the quarry lie inside rings of rock, each with one way in
 				if k == "nest" or k == "quarry":
-					var way := Vector2(0.45, 0.9).normalized() if k == "nest" else Vector2(0.3, 0.95).normalized()
-					var open := smoothstep(0.80, 0.93, (p - q.at).normalized().dot(way))
+					var mouth := Vector2(0.45, 0.9).normalized() if k == "nest" else Vector2(0.3, 0.95).normalized()
+					if way >= 2: mouth = (_neighbour(k) - q.at).normalized()
+					var open := smoothstep(0.80, 0.93, (p - q.at).normalized().dot(mouth))
 					var ring := smoothstep(q.r - 1.0, q.r + 6.0, d) * (1.0 - smoothstep(q.r + 8.0, q.r + 19.0, d))
 					h += ring * (1.0 - open) * (13.0 if k == "nest" else 9.0)
+			if way >= 2: h = _grade(p, h)
 			heights[j * N + i] = h
+
+
+## Roads are dug and banked, so that every place can be walked to.
+func _grade(p: Vector2, h: float) -> float:
+	for r in ROADS:
+		var a: Dictionary = PLACES[r[0]]
+		var b: Dictionary = PLACES[r[1]]
+		var bent := p + Vector2(sin(p.y * 0.07), cos(p.x * 0.07)) * 3.0
+		var on := Geometry2D.get_closest_point_to_segment(bent, a.at, b.at)
+		var d := bent.distance_to(on)
+		if d > 10.0: continue
+		var long: float = a.at.distance_to(b.at)
+		var t := smoothstep(a.r / long, 1.0 - b.r / long, a.at.distance_to(on) / long)
+		h = lerpf(h, lerpf(a.h, b.h, t), 1.0 - smoothstep(3.5, 10.0, d))
+	return h
 
 
 func _h(i: int, j: int) -> float:
@@ -306,11 +373,11 @@ func _plant() -> void:
 			var r := randf()
 			if r < 0.28 + thick * 1.3:
 				var kind := "oak" if randf() < 0.65 else "birch"
-				if p.y < 10.0 or h > 12.0: kind = "pine" if randf() < 0.8 else "birch"
+				if -p.dot(north) < 10.0 or h > 12.0: kind = "pine" if randf() < 0.8 else "birch"
 				if near_nest: kind = "dead_tree" if randf() < 0.75 else "pine"
 				list[kind].append(p)
 			elif r > 0.965: list["boulder"].append(p)
-			elif r > 0.952 and p.y < 40.0: list["ore_rock"].append(p)
+			elif r > 0.952 and -p.dot(north) < 40.0: list["ore_rock"].append(p)
 			elif r > 0.905: list["berry_bush"].append(p)
 	for kind in list:
 		var g: Array = GROWTH[kind]
@@ -346,6 +413,7 @@ func _plant() -> void:
 			body.position = at
 			body.set_meta("growth", growth.size())
 			add_child(body)
+			if g[3] > 0.0: nav.post(at, g[3] * big)
 			growth.append({"kind": kind, "what": g[2], "at": at, "t": t, "i": i, "hp": g[1], "full": g[1], "body": body, "gone": -1.0, "big": big})
 
 
@@ -409,6 +477,7 @@ func fell(id: int, day := 0.0) -> void:
 	g.gone = day
 	g.hp = g.full
 	g.body.collision_layer = 0
+	if GROWTH[g.kind][3] > 0.0: nav.post(g.at, GROWTH[g.kind][3] * g.big, -1)
 	crowds[g.kind].set_instance_transform(g.i, Transform3D(Basis().scaled(Vector3.ONE * 0.001), g.at - Vector3(0, 50, 0)))
 	if g.what == "tree":
 		var s := Bill.sprite("res://assets/props/stump.png", 0.9 * g.big)
@@ -421,6 +490,7 @@ func regrow(today: float) -> void:
 	for g in growth:
 		if g.gone >= 0.0 and today - g.gone > 3.0:
 			g.gone = -1.0
+			if GROWTH[g.kind][3] > 0.0: nav.post(g.at, GROWTH[g.kind][3] * g.big)
 			g.body.collision_layer = 1 if GROWTH[g.kind][3] > 0.0 else 8
 			crowds[g.kind].set_instance_transform(g.i, g.t)
 			if g.has("stump"):
@@ -428,10 +498,21 @@ func regrow(today: float) -> void:
 				g.erase("stump")
 
 
+## Tells the way-finder of every wall that stands at the height of a body.
+func _mark(m: Mason, y: float) -> void:
+	for cs in m.get_children():
+		if not cs is CollisionShape3D: continue
+		var z: Vector3 = cs.shape.size
+		if cs.position.y - z.y * 0.5 < y + 1.5 and cs.position.y + z.y * 0.5 > y + 0.6:
+			nav.wall(Rect2(cs.position.x - z.x * 0.5, cs.position.z - z.z * 0.5, z.x, z.z))
+
+
 # --- places ---------------------------------------------------------------------------------------------------------
 
 func thing(kind: String, x: float, z: float, loot := {}, y := INF) -> Thing:
 	var t := Thing.new()
+	for id in loot:
+		if id in ["packet", "lead", "bolts"] and G.main: loot[id] = maxi(1, roundi(loot[id] * G.main.rule("ammo")))
 	t.setup(kind, loot)
 	t.uid = things.size()
 	t.position = Vector3(x, ground(x, z) if y == INF else y, z)
@@ -457,6 +538,7 @@ func prop(path: String, h: float, x: float, z: float, r := 0.0) -> void:
 		b.add_child(cs)
 		b.position = s.position
 		add_child(b)
+		nav.post(s.position, r)
 
 
 func lair(kind: String, x: float, z: float, place: String) -> void:
@@ -482,7 +564,7 @@ func _landing() -> void:
 	thing("crate", c.x + 5.5, c.y - 7, {"wood": 8})
 	thing("chest", c.x - 2, c.y - 7, {"packet": 12, "bandage": 2, "bread": 2, "torch": 1})
 	var s := thing("signpost", c.x + 1.5, c.y - 12)
-	s.text = "SAINT BRENDAN, straight on. The bell tolls when they come."
+	s.text = "SAINT BRENDAN, along the road. The bell tolls when they come."
 
 
 func _village() -> void:
@@ -502,6 +584,7 @@ func _village() -> void:
 	m.gable(t + Vector3(0, 11.5, 0), 5.0, 4.8, "stone", "roof")
 	m.finish()
 	add_child(m)
+	_mark(m, y)
 	thing("well", c.x, c.y)
 	thing("cross", c.x, c.y - 24.5, {}, y + 0.1)
 	lamp(Vector3(c.x, y + 3.4, c.y - 21), Color(1.0, 0.75, 0.4), 11.0, 1.6)
@@ -536,6 +619,7 @@ func _farm() -> void:
 		m.block(Vector3(c.x - 14 + i * 4, y + 0.5, c.y + 14), Vector3(0.18, 1.3, 0.18), "planks")
 	m.finish()
 	add_child(m)
+	_mark(m, y)
 	for p in [[-3, 4], [2, 6], [6, 3], [-9, 5]]: prop("haystack", 2.0, c.x + p[0], c.y + p[1], 0.8)
 	thing("well", c.x + 2, c.y - 2)
 	thing("chest", c.x - 11, c.y - 8, {"apple": 6, "bread": 3, "fibre": 6}, y + 0.1)
@@ -554,12 +638,18 @@ func _rebels() -> void:
 	var r := 15.0
 	var m := Mason.new()
 	m.base = y
-	m.side(Vector2(c.x - r, c.y - r), Vector2(c.x + r, c.y - r), y, 3.0, "palisade", "", 0.4)
-	m.side(Vector2(c.x + r, c.y - r), Vector2(c.x + r, c.y + r), y, 3.0, "palisade", "", 0.4)
-	m.side(Vector2(c.x - r, c.y + r), Vector2(c.x + r, c.y + r), y, 3.0, "palisade", "", 0.4)
-	# the gate looks west, to the village
-	m.side(Vector2(c.x - r, c.y - r), Vector2(c.x - r, c.y - 2.5), y, 3.0, "palisade", "", 0.4)
-	m.side(Vector2(c.x - r, c.y + 2.5), Vector2(c.x - r, c.y + r), y, 3.0, "palisade", "", 0.4)
+	# the gate looks to where the road comes from
+	var to := _neighbour("rebels") - c
+	var gate := (0 if to.x < 0.0 else 1) if absf(to.x) > absf(to.y) else (2 if to.y < 0.0 else 3)
+	var k0 := 0
+	for w in [[Vector2(-r, -r), Vector2(-r, r)], [Vector2(r, -r), Vector2(r, r)], [Vector2(-r, -r), Vector2(r, -r)], [Vector2(-r, r), Vector2(r, r)]]:
+		if k0 == gate:
+			var mid: Vector2 = (w[0] + w[1]) * 0.5
+			var u: Vector2 = (w[1] - w[0]).normalized() * 2.5
+			m.side(c + w[0], c + mid - u, y, 3.0, "palisade", "", 0.4)
+			m.side(c + mid + u, c + w[1], y, 3.0, "palisade", "", 0.4)
+		else: m.side(c + w[0], c + w[1], y, 3.0, "palisade", "", 0.4)
+		k0 += 1
 	for k in [-1, 1]:    # two watch platforms
 		var q := Vector3(c.x + 11.5 * k, y, c.y - 11.5)
 		m.block(q + Vector3(0, 2.2, 0), Vector3(5, 0.25, 5), "floor")
@@ -567,6 +657,7 @@ func _rebels() -> void:
 		for s in 6: m.block(q + Vector3(-k * (2.7 + s * 0.5), 1.05 - s * 0.2, 0), Vector3(0.5, 2.3 - s * 0.4, 1.8), "planks")
 	m.finish()
 	add_child(m)
+	_mark(m, y)
 	prop("tent_white", 3.2, c.x + 8, c.y + 7, 1.2)
 	prop("tent_white", 3.2, c.x + 3, c.y + 10, 1.2)
 	prop("tent_red", 3.6, c.x + 9, c.y - 2, 1.3)
@@ -592,6 +683,7 @@ func _tower() -> void:
 	m.block(Vector3(c.x + 1.2, y + 3.25, c.y + 0.7), Vector3(4.4, 0.25, 5.8), "floor")
 	m.finish()
 	add_child(m)
+	_mark(m, y)
 	thing("chest", c.x + 2.4, c.y + 2.4, {"packet": 15, "ingot": 2, "medicine": 1}, y + 3.4)
 	thing("bedroll", c.x + 1, c.y + 1.6)
 	prop("banner", 3.6, c.x - 6, c.y + 5)
@@ -633,6 +725,7 @@ func _foundry() -> void:
 	m.block(Vector3(c.x + 11.5, y + 8, c.y - 9), Vector3(2.6, 17, 2.6), "iron")
 	m.finish()
 	add_child(m)
+	_mark(m, y)
 	lamp(Vector3(c.x, y + 2.5, c.y - 5.5), Color(1.0, 0.45, 0.15), 16.0, 3.0)
 	lamp(Vector3(c.x - 10, y + 3.5, c.y + 6), Color(1.0, 0.6, 0.25), 9.0, 1.5)
 	lamp(Vector3(c.x + 10, y + 3.5, c.y + 6), Color(1.0, 0.6, 0.25), 9.0, 1.5)

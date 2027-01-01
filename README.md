@@ -10,6 +10,8 @@ island that wants you dead.
 - **By day** fell trees, break ore, search the houses, cook, craft and build a camp of walls, floors, doors and claw traps.
 - **By night** the bell tolls and the enemy comes to you, stronger each time.
 - **Three enemies**, who hate each other as much as you: the reptilian **Brood**, the **Clockwork**, and the **rebels**.
+- **A new island every game**, turned, mirrored and reshuffled, on Easy, Normal or Hard.
+- **Enemies find their way**: round your walls to the gap you left, or through them if there is none.
 - **Win** by clearing the Rebel Fort, breaking the Foundry's Gearknights and slaying the Tyrant in the Brood Nest.
 
 | Key | |
@@ -34,6 +36,7 @@ Godot 4.7, GDScript, Compatibility renderer. Open the folder in Godot and press 
   are the player, the creatures, and everything you can open, break or build; `hud.gd` paints the glass and the menus.
 - `art/chatgpt/` keeps the sheets drawn in ChatGPT; `tools/cut_sprites.py` cuts them into `assets/`.
 - `test/check.tscn` plays through every system: `godot --headless --fixed-fps 60 --path . res://test/check.tscn`.
-  `test/shots.tscn` takes pictures.
+  `test/islands.tscn` walks many islands, `test/siege.tscn` tries enemies against walls, `test/bot.tscn` fights whole
+  nights to tune the difficulty, and `test/shots.tscn` takes pictures.
 
 Credits: [CREDITS.md](CREDITS.md). Made by Salgarellius Catholic Games with the help of AI.

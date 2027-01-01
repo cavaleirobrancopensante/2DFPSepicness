@@ -6,6 +6,7 @@ var kind := ""
 var d: Dictionary
 var side := ""
 var hp := 1.0
+var full := 1.0
 var r := 0.5
 var fly := 0.0
 var s: MeshInstance3D
@@ -33,6 +34,11 @@ var spoke := 0.0
 var calls := 0
 var stuck := 0.0
 var last_at := Vector3.ZERO
+var net := 0                 # which net of squares it walks by
+var route := PackedVector2Array()
+var leg := 0
+var route_t := 0.0
+var sees := false
 
 
 static func spawn(k: String, at: Vector3) -> Foe:
@@ -50,7 +56,9 @@ func _ready() -> void:
 	side = d.side
 	r = d.r
 	fly = d.get("fly", 0.0)
-	hp = d.hp * (1.0 + 0.06 * minf(G.main.day(), 12.0))
+	hp = d.hp * (1.0 + 0.07 * minf(G.main.day(), 12.0)) * G.main.rule("hp")
+	full = hp
+	net = 1 if r > 0.65 else 0
 	var tex: Texture2D = load("res://assets/sprites/%s.png" % kind)
 	s = Bill.sprite("res://assets/sprites/%s.png" % kind, d.h * tex.get_height() / d.px, 8, 0.0)
 	mat = s.material_override
@@ -109,6 +117,7 @@ func _pick() -> void:
 			if f.side == side and not f.aware and f.position.distance_to(position) < 14.0: f.aware = true
 		if d.has("boss"): G.main.boss_wakes(self)
 	target = best
+	if best and d.has("shot"): sees = _sees(best, 60.0)
 	if best == null: aware = false
 
 
@@ -212,17 +221,26 @@ func _chase(dt: float) -> Vector3:
 			_go("ready")
 			return Vector3.ZERO
 		if gap < d.keep * 0.6: return -way * d.speed * 0.8
-		if gap < d.keep: return way.rotated(Vector3.UP, 1.5 * (1.0 if int(home.x * 7.0) % 2 == 0 else -1.0)) * d.speed * 0.5
+		if gap < d.keep and sees: return way.rotated(Vector3.UP, 1.5 * (1.0 if int(home.x * 7.0) % 2 == 0 else -1.0)) * d.speed * 0.5
 	elif gap < d.reach + tr - 0.3:
 		if rest <= 0.0 and absf(position.y - target.position.y) < d.h + 1.2:
 			_go("ready")
 		return Vector3.ZERO
-	elif d.has("charge") and rest <= 0.0 and gap > 7.0 and gap < 22.0 and randf() < dt * 0.9 and _sees(target, 22.0):
+	elif d.has("charge") and rest <= 0.0 and gap > 7.0 and gap < 22.0 and randf() < dt * 0.9 and G.world.nav.clear_line(net, Vector2(position.x, position.z), Vector2(target.position.x, target.position.z)):
 		charging = 1.1
 		struck = false
 		_go("strike")
 		Sfx.at("brute_charge", position, 3.0)
 		return Vector3.ZERO
+	# someone on a roof is brought down with the roof
+	if block == null and gap < 3.0 and target.position.y - position.y > d.h + 1.0:
+		var near := 4.0
+		for o: Thing in get_tree().get_nodes_in_group("things"):
+			if o.built and o.position.distance_to(position) < near:
+				near = o.position.distance_to(position)
+				block = o
+	# it keeps at one wall until the wall is down, or until the way is clear
+	if block and (not is_instance_valid(block) or block.position.distance_to(position) > 3.5 + r or block.kind == "doorway" and block.opened): block = null
 	# go round what stands in the way, or through it if it was built
 	if block and is_instance_valid(block) and rest <= 0.0:
 		_go("ready")
@@ -230,7 +248,28 @@ func _chase(dt: float) -> Vector3:
 	if detour > 0.0:
 		detour -= dt
 		return way.rotated(Vector3.UP, 1.25 * detour_way) * d.speed
-	return way * d.speed
+	return _route(way, gap, dt) * d.speed
+
+
+## Straight on while nothing is between; otherwise along the way the net gives.
+func _route(straight: Vector3, gap: float, dt: float) -> Vector3:
+	route_t -= dt
+	var me := Vector2(position.x, position.z)
+	if route_t <= 0.0:
+		var nav := G.world.nav
+		var goal := Vector2(target.position.x, target.position.z)
+		if gap < 32.0 and nav.clear_line(net, me, goal):
+			route = PackedVector2Array()
+			block = null
+			route_t = 0.3 + randf() * 0.15
+		elif nav.may_ask():
+			route = nav.way(net, me, goal)
+			leg = 1
+			route_t = 0.8 + gap * 0.04 + randf() * 0.5
+	while leg < route.size() and me.distance_to(route[leg]) < Nav.CELL[net] * 0.75: leg += 1
+	if leg >= route.size(): return straight
+	var v := route[leg] - me
+	return Vector3(v.x, 0, v.y).normalized()
 
 
 func _charge(dt: float) -> Vector3:
@@ -255,7 +294,7 @@ func _charge(dt: float) -> Vector3:
 func _strike() -> void:
 	_go("strike")
 	Sfx.at(("skywing" if kind == "skywing" else kind) + "_attack" if kind != "rebel" else "musket", position, 2.0)
-	if d.has("shot"):
+	if d.has("shot") and not (block and is_instance_valid(block)):
 		if not is_instance_valid(target): return
 		var from := position + Vector3(0, d.h * 0.78, 0) + _to(target.position) * (r + 0.3)
 		var aim: Vector3 = target.position + Vector3(0, 1.1, 0)
@@ -272,7 +311,8 @@ func _strike() -> void:
 		return
 	if block and is_instance_valid(block) and (not is_instance_valid(target) or position.distance_to(target.position) > d.reach + 0.5):
 		block.hurt(d.dmg * (2.0 if d.has("heavy") else 1.0), position, self)
-		block = null
+		if block and (not is_instance_valid(block) or block.hp <= 0.0): block = null
+		route_t = minf(route_t, 0.2)
 		return
 	block = null
 	if d.has("heavy") and G.player.position.distance_to(position) < 16.0: G.player.shake(0.12 if kind != "tyrant" else 0.3)
@@ -315,7 +355,8 @@ func _move(v: Vector3, dt: float) -> void:
 		stuck += dt
 		if stuck > 0.45:
 			if position.distance_to(last_at) < v.length() * 0.45 * 0.35:
-				detour = randf_range(0.5, 1.1)
+				detour = randf_range(0.25, 0.6)
+				route_t = 0.0
 				detour_way = -detour_way if randf() < 0.6 else detour_way
 				for i in get_slide_collision_count():
 					var c := get_slide_collision(i).get_collider()
@@ -348,7 +389,7 @@ func hurt(dmg: float, from: Vector3, by: Node = null, blast := false) -> void:
 		_go("hurt")
 	if not d.has("heavy"): push = away * minf(9.0, dmg * 0.13)
 	if d.has("boss"):
-		if calls < 3 and hp < d.hp * (0.75 - calls * 0.25):
+		if calls < 3 and hp < full * (0.75 - calls * 0.25):
 			calls += 1
 			G.main.boss_calls(self)
 

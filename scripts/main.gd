@@ -4,15 +4,22 @@ extends Node
 const DAY := 840.0                  # seconds from one dawn to the next
 const SAVE := "user://island.save"
 const OPTIONS := "user://options.cfg"
+const LEVELS := {
+	# harm you take, strength of the enemy, size of the night's attacks, hunger, powder and shot you find
+	"Easy": {"harm": 0.6, "hp": 0.8, "crowd": 0.65, "hunger": 0.7, "ammo": 1.4},
+	"Normal": {"harm": 1.0, "hp": 1.0, "crowd": 1.0, "hunger": 1.0, "ammo": 1.0},
+	"Hard": {"harm": 1.25, "hp": 1.15, "crowd": 1.25, "hunger": 1.3, "ammo": 0.8},
+}
 const DEEDS := {
 	"village": "Reach the village of Saint Brendan",
 	"night": "Live through a night",
-	"rebels": "Clear the Rebel Fort, in the east",
-	"foundry": "Break the Gearknights of the Foundry, in the north-east",
-	"nest": "Slay the Tyrant in the Brood Nest, in the north",
+	"rebels": "Clear the Rebel Fort, in the %s",
+	"foundry": "Break the Gearknights of the Foundry, in the %s",
+	"nest": "Slay the Tyrant in the Brood Nest, in the %s",
 }
 
 var clock := 8.0 / 24.0
+var level := "Normal"
 var foes: Array = []
 var drops: Array = []
 var broken := {}
@@ -114,12 +121,20 @@ func clear() -> void:
 	Bill.solids.clear()
 
 
-func begin(seed_no: int) -> void:
+func rule(k: String) -> float:
+	return LEVELS[level][k]
+
+
+func deed_text(k: String) -> String:
+	return DEEDS[k] % World.bearing(k) if "%s" in DEEDS[k] else DEEDS[k]
+
+
+func begin(seed_no: int, way := 2) -> void:
 	clear()
 	world = World.new()
 	G.world = world
 	view.add_child(world)
-	world.build(seed_no)
+	world.build(seed_no, way)
 	fx = Fx.new()
 	G.fx = fx
 	world.add_child(fx)
@@ -128,12 +143,15 @@ func begin(seed_no: int) -> void:
 	var at: Vector2 = World.PLACES.landing.at
 	player.position = Vector3(at.x, world.ground(at.x, at.y + 4) + 0.1, at.y + 4)
 	player.spawn = player.position
+	var to: Vector2 = World.PLACES.village.at - at
+	if way >= 2: player.yaw = atan2(-to.x, -to.y)
 	view.add_child(player)
 	Sfx.enter(world)
 
 
-func new_game() -> void:
-	begin(7)
+func new_game(seed_no := 0, l := "Normal") -> void:
+	level = l
+	begin(seed_no if seed_no > 0 else randi_range(1, 99999))
 	for e in [["musket", 1], ["hatchet", 1], ["packet", 16], ["bread", 2], ["waterskin", 2], ["bandage", 1]]: player.take(e[0], e[1], true)
 	_go()
 	hud.tale("The Crown's last ship broke on the rocks of an island no chart admits to. You have one musket, one hatchet, and the sound of a bell inland.")
@@ -147,7 +165,7 @@ func _go() -> void:
 
 func store() -> void:
 	if not playing or player.dead: return
-	var s := {"v": 1, "seed": world.seed_no, "clock": clock, "nights": nights, "broken": broken, "deeds": deeds, "won": won_shown, "player": player.save()}
+	var s := {"v": 1, "way": world.way, "level": level, "seed": world.seed_no, "clock": clock, "nights": nights, "broken": broken, "deeds": deeds, "won": won_shown, "player": player.save()}
 	var cut := []
 	for i in world.growth.size():
 		if world.growth[i].gone >= 0.0: cut.append([i, world.growth[i].gone])
@@ -173,7 +191,8 @@ func resume() -> bool:
 	if f == null: return false
 	var s = f.get_var()
 	if not s is Dictionary or s.get("v") != 1: return false
-	begin(s.seed)
+	level = s.get("level", "Normal")
+	begin(s.seed, s.get("way", 1))      # games begun on the first island stay on it
 	clock = s.clock
 	nights = s.nights
 	deeds = s.deeds
@@ -358,13 +377,15 @@ func _night(dt: float) -> void:
 	wave_t = maxf(20.0, 36.0 - nights * 1.5)
 	var alive := 0
 	for f: Foe in foes: if f.hunter and not f.dead: alive += 1
-	var n := mini(3 + int(nights * 1.3), 15)
-	if alive + n > 26: return
+	var n := maxi(1, roundi((3 + int(nights * 1.3) if nights < 3 else mini(4 + int(nights * 1.9), 20)) * rule("crowd")))
+	n = mini(n, 30 - alive)
+	if n <= 0: return
 	var list := []
 	if not deeds.has("nest"):
 		list.append_array(["raptor", "raptor", "raptor"])
 		if nights >= 2: list.append_array(["spitter", "skywing"])
-		if nights >= 3: list.append("brute")
+		if nights >= 3: list.append_array(["brute", "spitter"])
+		if nights >= 5: list.append_array(["brute", "spitter", "skywing"])
 	if nights >= 2 and not deeds.has("foundry") and (nights % 3 == 0 or deeds.has("nest")):
 		list.append_array(["clock", "clock", "clock"])
 		if nights >= 5: list.append("gearknight")
@@ -373,7 +394,7 @@ func _night(dt: float) -> void:
 	var a := randf() * TAU
 	for i in n:
 		var k: String = list.pick_random()
-		if k in ["brute", "gearknight"] and i > 1 + nights / 4: k = list[0]
+		if k in ["brute", "gearknight"] and i > nights / 2: k = list[0]
 		var at := spot(a + randf_range(-0.5, 0.5), 40.0, 56.0)
 		if at == Vector3.ZERO: continue
 		var f := Foe.spawn(k, at)
@@ -435,7 +456,9 @@ func foe_died(f: Foe, by: Node) -> void:
 		if f.d.has("heavy"): player.grin = 2.5
 		for id in f.d.drop:
 			var c: Array = f.d.drop[id]
-			if randf() < c[0]: Drop.put(id, randi_range(c[1], c[2]), f.middle(), Vector3(randf_range(-2.5, 2.5), 4.5, randf_range(-2.5, 2.5)))
+			var n := randi_range(c[1], c[2])
+			if id in ["packet", "lead", "bolts"]: n = maxi(1, roundi(n * rule("ammo")))
+			if randf() < c[0]: Drop.put(id, n, f.middle(), Vector3(randf_range(-2.5, 2.5), 4.5, randf_range(-2.5, 2.5)))
 	if f == boss: boss = null
 	if f.kind == "tyrant": deed("nest")
 	if f.lair >= 0:
@@ -482,7 +505,7 @@ func deed(k: String) -> void:
 	Sfx.ui("ui_achievement")
 	player.gain(80 if k in ["village", "night"] else 300)
 	player.grin = 3.0
-	hud.headline("IT IS DONE", DEEDS[k])
+	hud.headline("IT IS DONE", deed_text(k))
 	if _peace() and not won_shown:
 		get_tree().create_timer(5.0, false).timeout.connect(func():
 			if won_shown or player.dead: return

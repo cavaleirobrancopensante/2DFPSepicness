@@ -59,7 +59,7 @@ func _ready() -> void:
 	m = load("res://main.tscn").instantiate()
 	add_child(m)
 	await steps(5)
-	m.new_game()
+	m.new_game(7)
 	m.opts.touch = false
 	await steps(30)
 	var p: Player = G.player

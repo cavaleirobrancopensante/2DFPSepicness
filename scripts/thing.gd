@@ -23,6 +23,7 @@ var door_shape: CollisionShape3D
 var solids: Array[MeshInstance3D] = []
 var t := 0.0
 var bite := 0.0
+var marks: Array = []
 
 
 func setup(k: String, l := {}) -> void:
@@ -50,6 +51,42 @@ func _ready() -> void:
 	collision_mask = 0
 	add_to_group("things")
 	t = randf() * 10.0
+	mark()
+	tree_exiting.connect(unmark)
+
+
+## Tells the way-finder what stands here.
+func mark() -> void:
+	unmark()
+	var nav := G.world.nav
+	if nav == null: return
+	if not Data.BUILDS.has(kind) or Data.BUILDS[kind].has("sprite"):
+		var r: float = RADIUS.get(kind, 0.0)
+		if r <= 0.15: return
+		marks.append([Rect2(position.x - r, position.z - r, r * 2, r * 2), 30.0 if built else 0.0])
+	elif Nav.PRICE.has(kind) and absf(position.y - G.world.ground(position.x, position.z)) < 1.7:
+		var turned := roundi(rotation.y / (PI * 0.5)) % 2 != 0
+		var list := parts_of(kind)
+		if kind == "stairs": list = [[Vector3(0, 1, 0), Vector3(2.6, 2, 3)]]
+		for p in list:
+			if p[0].y - p[1].y * 0.5 > 1.5 or p[0].y + p[1].y * 0.5 < 0.5: continue
+			var c: Vector3 = p[0].rotated(Vector3.UP, rotation.y) + position
+			var z := Vector2(p[1].z, p[1].x) if turned else Vector2(p[1].x, p[1].z)
+			marks.append([Rect2(Vector2(c.x, c.z) - z * 0.5, z), 30.0 if kind == "doorway" else Nav.PRICE[kind]])
+		if kind == "doorway" and not opened:
+			var z := Vector2(0.2, 1.4) if turned else Vector2(1.4, 0.2)
+			marks.append([Rect2(Vector2(position.x, position.z) - z * 0.5, z), Nav.PRICE.doorway])
+	for m in marks:
+		if m[1] > 0.0: nav.toll(m[0], m[1])
+		else: nav.wall(m[0])
+
+
+func unmark() -> void:
+	if is_instance_valid(G.world) and G.world.nav:
+		for m in marks:
+			if m[1] > 0.0: G.world.nav.toll(m[0], -m[1])
+			else: G.world.nav.wall(m[0], -1)
+	marks = []
 
 
 func _standing(k: String) -> void:
@@ -191,6 +228,7 @@ func use() -> void:
 			opened = not opened
 			door.rotation.y = -PI * 0.5 if opened else 0.0
 			door_shape.disabled = opened
+			mark()
 			Sfx.at("dig", position, -2.0)
 
 
